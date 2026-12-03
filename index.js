@@ -60,7 +60,7 @@ export function setup(ctx) {
   // 고해상도(2x) 발췌 카드 Canvas 렌더링
   function renderQuoteCanvas({ text, charName, sourceLabel, theme }) {
     const isDark = theme === "dark";
-    const scale = 2; // 레티나 고화질
+    const scale = 2;
     const width = 900;
     const padX = 82;
     const maxTextWidth = width - padX * 2;
@@ -156,14 +156,14 @@ export function setup(ctx) {
     return canvas;
   }
 
-  // 발췌 편집 & 이미지 저장 모달
-  function openQuoteModal(initialText, initialCharName) {
+  // 발췌 카드 모달
+  function openQuoteModal(selectedText, detectedCharName) {
     const existing = document.getElementById("spindle-quote-modal");
     if (existing) existing.remove();
 
     let currentTheme = getSavedTheme();
-    let currentText = initialText;
-    let currentChar = initialCharName;
+    let currentText = selectedText;
+    let currentChar = detectedCharName;
     let currentSource = getSavedSource();
 
     const modal = document.createElement("div");
@@ -198,7 +198,7 @@ export function setup(ctx) {
         display: flex; flex-direction: column; gap: 12px;
       ">
         <div style="display:flex; justify-content:space-between; align-items:center;">
-          <span style="font-size:16px; font-weight:700; color:#fff;">발췌 카드 만들기</span>
+          <span style="font-size:16px; font-weight:700; color:#fff;">발췌 카드</span>
           <div style="display:flex; align-items:center; gap:6px;">
             <button id="sq-theme-dark" type="button" style="
               padding:4px 10px; border-radius:8px; font-size:12px; font-weight:600; cursor:pointer;
@@ -214,26 +214,23 @@ export function setup(ctx) {
           </div>
         </div>
 
-        <!-- 실시간 이미지 미리보기 영역 -->
         <div id="sq-preview-wrap" style="
-          width:100%; max-height:240px; overflow-y:auto; border-radius:12px;
+          width:100%; max-height:250px; overflow-y:auto; border-radius:12px;
           background:#121118; padding:8px; box-sizing:border-box;
           display:flex; justify-content:center; align-items:flex-start;
         ">
           <img id="sq-preview-img" style="width:100%; height:auto; border-radius:10px; display:block;" />
         </div>
 
-        <!-- 발췌할 문장 편집창 -->
         <div>
-          <div style="font-size:11px; color:#9ca3af; margin-bottom:4px;">발췌 문구 편집 (원하는 문장만 남기고 지우세요)</div>
-          <textarea id="sq-text-input" rows="4" style="
+          <div style="font-size:11px; color:#9ca3af; margin-bottom:4px;">선택된 문구 (줄바꿈 등 미세 수정 가능)</div>
+          <textarea id="sq-text-input" rows="3" style="
             width:100%; box-sizing:border-box; background:#13121a; border:1px solid #374151;
             border-radius:10px; padding:10px; color:#f3f4f6; font-size:13px; line-height:1.5;
             resize:vertical; outline:none; font-family:inherit;
-          ">${initialText}</textarea>
+          "></textarea>
         </div>
 
-        <!-- 하단 출처 및 캐릭터 이름 수정 -->
         <div style="display:flex; gap:8px;">
           <input id="sq-source-input" type="text" placeholder="출처 (예: 유니챗)" value="${currentSource}" style="
             flex:1; min-width:0; box-sizing:border-box; background:#13121a; border:1px solid #374151;
@@ -245,7 +242,6 @@ export function setup(ctx) {
           " />
         </div>
 
-        <!-- 저장 버튼 -->
         <button id="sq-download-btn" type="button" style="
           width:100%; padding:12px 0; border-radius:12px; border:none;
           background:#8b5cf6; color:#ffffff; font-size:14px; font-weight:700; cursor:pointer;
@@ -263,6 +259,7 @@ export function setup(ctx) {
     const lightBtn = modal.querySelector("#sq-theme-light");
     const downloadBtn = modal.querySelector("#sq-download-btn");
 
+    textInput.value = selectedText;
     let latestCanvas = null;
 
     function updatePreview() {
@@ -338,85 +335,134 @@ export function setup(ctx) {
     });
   }
 
-  // 메시지 본문과 캐릭터 이름 깔끔하게 추출
-  function extractMessageInfo(bar) {
-    const msgContainer =
-      bar.closest("[class*='message' i], [data-message-id], article, li") ||
-      bar.parentElement?.parentElement;
+  // 드래그된 위치의 메시지에서 캐릭터 이름 추론
+  function detectCharacterNameFromSelection(selection) {
+    try {
+      const anchorNode = selection.anchorNode;
+      const el = anchorNode?.nodeType === 3 ? anchorNode.parentElement : anchorNode;
+      const msgContainer = el?.closest("[class*='message' i], [data-message-id], article, li");
 
-    let charName = "";
-    const headerTitle = document.querySelector("header h1, header h2, [class*='header' i] [class*='name' i]");
-    if (headerTitle) {
-      charName = headerTitle.textContent.trim().split("\n")[0].trim();
-    }
-
-    let rawText = "";
-    if (msgContainer) {
-      const clone = msgContainer.cloneNode(true);
-      // 툴바 버튼 텍스트 및 상태창(<details>, code, pre) 제외하고 순수 본문만 추출
-      clone.querySelectorAll("button, nav, details, pre, style, script").forEach((el) => el.remove());
-      rawText = (clone.innerText || "").trim();
-
-      // 맨 첫 줄이 캐릭터 이름이면 분리
-      const lines = rawText.split("\n").map((l) => l.trim()).filter(Boolean);
-      if (lines.length > 1 && lines[0].length <= 15) {
-        if (!charName) charName = lines[0];
-        if (lines[0] === charName) {
-          lines.shift();
+      if (msgContainer) {
+        const clone = msgContainer.cloneNode(true);
+        clone.querySelectorAll("button, nav, details, pre").forEach((n) => n.remove());
+        const firstLine = (clone.innerText || "")
+          .split("\n")
+          .map((l) => l.trim())
+          .filter(Boolean)[0];
+        if (firstLine && firstLine.length <= 15) {
+          return firstLine;
         }
-        rawText = lines.join("\n\n");
       }
-    }
 
-    return { rawText, charName };
+      const headerTitle = document.querySelector("header h1, header h2, [class*='header' i] [class*='name' i]");
+      if (headerTitle) {
+        return headerTitle.textContent.trim().split("\n")[0].trim();
+      }
+    } catch (_) {}
+    return "";
   }
 
-  // 메시지 상단 툴바에 발췌(따옴표) 버튼 추가
-  function injectQuoteButtons() {
-    const toolbars = document.querySelectorAll("div, nav");
-    for (const bar of toolbars) {
-      if (bar.dataset.spindleQuoteBar === "1") continue;
+  // 드래그 선택 시 나타나는 플로팅 '발췌' 버튼 생성
+  let floatingBtn = null;
+  let lastSelectedText = "";
+  let lastCharName = "";
 
-      const buttons = Array.from(bar.children).filter((el) => el.tagName === "BUTTON");
-      if (buttons.length < 5 || buttons.length > 10) continue;
-      if (!buttons.every((btn) => btn.querySelector("svg"))) continue;
-
-      const refBtn = buttons[0];
-      const trashBtn = buttons[buttons.length - 1];
-      if (!refBtn || !trashBtn) continue;
-
-      bar.dataset.spindleQuoteBar = "1";
-
-      const quoteBtn = document.createElement("button");
-      quoteBtn.type = "button";
-      quoteBtn.title = "발췌 카드 만들기";
-      quoteBtn.className = refBtn.className;
-      quoteBtn.style.cssText = refBtn.style.cssText;
-      quoteBtn.innerHTML = `
-        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"
-             fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z"/>
-          <path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z"/>
-        </svg>
-      `;
-
-      quoteBtn.addEventListener("pointerdown", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const { rawText, charName } = extractMessageInfo(bar);
-        openQuoteModal(rawText, charName);
-      });
-
-      bar.insertBefore(quoteBtn, trashBtn);
+  function hideFloatingButton() {
+    if (floatingBtn) {
+      floatingBtn.remove();
+      floatingBtn = null;
     }
   }
 
-  let timer = null;
-  const observer = new MutationObserver(() => {
-    clearTimeout(timer);
-    timer = setTimeout(injectQuoteButtons, 200);
-  });
+  function showFloatingButton(rect, selectedText, charName) {
+    hideFloatingButton();
+    lastSelectedText = selectedText;
+    lastCharName = charName;
 
-  injectQuoteButtons();
-  observer.observe(document.body, { childList: true, subtree: true });
+    const btn = document.createElement("button");
+    btn.id = "spindle-drag-quote-btn";
+    btn.type = "button";
+    btn.textContent = "” 발췌";
+
+    const topPos = Math.max(12, rect.top - 44);
+    const leftPos = Math.min(
+      window.innerWidth - 96,
+      Math.max(12, rect.left + rect.width / 2 - 42)
+    );
+
+    btn.setAttribute(
+      "style",
+      [
+        "position: fixed !important",
+        `top: ${topPos}px !important`,
+        `left: ${leftPos}px !important`,
+        "z-index: 2147483646 !important",
+        "background: #8b5cf6 !important",
+        "color: #ffffff !important",
+        "border: 1px solid rgba(255,255,255,0.25) !important",
+        "border-radius: 999px !important",
+        "padding: 7px 14px !important",
+        "font-size: 13px !important",
+        "font-weight: 700 !important",
+        "box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5) !important",
+        "cursor: pointer !important",
+        "pointer-events: auto !important",
+        "user-select: none !important",
+        "-webkit-user-select: none !important"
+      ].join(";")
+    );
+
+    btn.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const textToUse = lastSelectedText;
+      const charToUse = lastCharName;
+      hideFloatingButton();
+      try {
+        window.getSelection()?.removeAllRanges();
+      } catch (_) {}
+      openQuoteModal(textToUse, charToUse);
+    });
+
+    document.documentElement.appendChild(btn);
+    floatingBtn = btn;
+  }
+
+  let selTimer = null;
+  function handleSelectionChange() {
+    clearTimeout(selTimer);
+    selTimer = setTimeout(() => {
+      // 모달이 이미 열려 있으면 무시
+      if (document.getElementById("spindle-quote-modal")) {
+        hideFloatingButton();
+        return;
+      }
+
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        hideFloatingButton();
+        return;
+      }
+
+      const text = sel.toString().trim();
+      if (!text || text.length < 2) {
+        hideFloatingButton();
+        return;
+      }
+
+      const range = sel.getRangeAt(0);
+      const rect = range.getBoundingClientRect();
+      if (!rect || (rect.width === 0 && rect.height === 0)) {
+        hideFloatingButton();
+        return;
+      }
+
+      const charName = detectCharacterNameFromSelection(sel);
+      showFloatingButton(rect, text, charName);
+    }, 220);
+  }
+
+  document.addEventListener("selectionchange", handleSelectionChange);
+  document.addEventListener("touchend", handleSelectionChange, { passive: true });
+  document.addEventListener("mouseup", handleSelectionChange, { passive: true });
 }
