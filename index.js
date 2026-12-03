@@ -171,7 +171,7 @@ export function setup(ctx) {
     let currentText = selectedText;
     let currentChar = detectedCharName;
     let currentSource = getSavedSource();
-    const openedAt = Date.now(); // 모달 열린 시각 기록 (즉시 닫힘 방지용)
+    const openedAt = Date.now();
 
     const modal = document.createElement("div");
     modal.id = "spindle-quote-modal";
@@ -350,7 +350,6 @@ export function setup(ctx) {
       });
     });
 
-    // 모달이 열린 직후(350ms 이내) 고스트 터치로 즉시 닫히는 현상 완벽 차단
     modal.addEventListener("click", (e) => {
       if (Date.now() - openedAt < 350) {
         blockEvent(e);
@@ -363,10 +362,8 @@ export function setup(ctx) {
     });
   }
 
-  // 루미버스 채팅방 상단 헤더에서 정확한 캐릭터 이름 추출 ('자료' 등 오탐지 제거)
   function detectCharacterNameFromRoom() {
     try {
-      // 1순위: 채팅방 상단바(y: 0~75px, x: 40px~화면중앙)에서 '모델명 줄(· Gemini 등)' 바로 위에 있는 제목 텍스트 찾기
       const visibleTexts = Array.from(document.querySelectorAll("header *, nav *, div, span, h1, h2, h3, p")).filter((el) => {
         if (el.children.length > 0) return false;
         const style = window.getComputedStyle(el);
@@ -389,14 +386,12 @@ export function setup(ctx) {
       for (const el of visibleTexts) {
         const txt = (el.textContent || "").trim();
         if (!txt || txt.length > 20 || blacklisted.test(txt)) continue;
-        // 상단 헤더에 "페르소나 · 모델명" 부제가 같이 있으면 그 윗줄이 캐릭터 이름
         const parentText = (el.parentElement?.parentElement?.innerText || "").trim();
         if (parentText.includes("·") || /gemini|claude|gpt|argon|flash|carbon/i.test(parentText)) {
           return txt;
         }
       }
 
-      // 2순위: document.title에서 추출 (예: "이도하 - Lumiverse")
       if (document.title) {
         const titlePart = document.title.split(/[-|·]/)[0].trim();
         if (titlePart && titlePart.length <= 20 && !blacklisted.test(titlePart)) {
@@ -404,7 +399,6 @@ export function setup(ctx) {
         }
       }
 
-      // 3순위: 화면에 보이는 메시지 툴바(복사/수정/휴지통 바) 바로 옆 AI 아바타 옆 이름
       const toolbars = Array.from(document.querySelectorAll("div")).filter((bar) => {
         const r = bar.getBoundingClientRect();
         if (r.width === 0 || r.height === 0) return false;
@@ -414,9 +408,7 @@ export function setup(ctx) {
 
       for (const bar of toolbars) {
         const row = bar.parentElement;
-        if (!row) continue;
-        // AI 아바타 이미지(img)가 있는 행인지 확인
-        if (!row.querySelector("img")) continue;
+        if (!row || !row.querySelector("img")) continue;
         const nameEl = Array.from(row.querySelectorAll("span, div, p")).find((n) => {
           if (n.children.length > 0 || n.closest("button")) return false;
           const t = (n.textContent || "").trim();
@@ -477,7 +469,6 @@ export function setup(ctx) {
       ].join(";")
     );
 
-    // click 이벤트로 열어 고스트 터치가 모달 배경으로 전달되는 현상 방지
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -494,6 +485,27 @@ export function setup(ctx) {
     document.documentElement.appendChild(btn);
     floatingBtn = btn;
   }
+
+  // 루미버스 기본 롱프레스 메뉴(복사/편집/삭제 팝업) 억제 — 텍스트 드래그 방해 방지
+  document.addEventListener(
+    "contextmenu",
+    (e) => {
+      // 입력창(textarea, input)은 기본 붙여넣기 메뉴 유지를 위해 제외
+      const tag = e.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+
+      // 채팅 본문 영역에서 꾹 눌렀을 때 루미버스 컨텍스트 메뉴 차단
+      const inMainChat =
+        e.target?.closest("[class*='message' i], [data-message-id], article, main") ||
+        (window.getSelection && window.getSelection().toString().trim().length > 0);
+
+      if (inMainChat) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    true
+  );
 
   let selTimer = null;
   function handleSelectionChange() {
@@ -525,7 +537,7 @@ export function setup(ctx) {
 
       const charName = detectCharacterNameFromRoom();
       showFloatingButton(rect, text, charName);
-    }, 220);
+    }, 180);
   }
 
   document.addEventListener("selectionchange", handleSelectionChange);
