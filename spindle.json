@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "name": "Chat Quote Card",
+  "identifier": "chat_quote_card",
+  "author": "User",
+  "description": "Generates aesthetic dark/light quote card PNG images from chat messages",
+  "permissions": [],
+  "entry_frontend": "index.js"
+}
