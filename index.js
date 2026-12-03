@@ -30,7 +30,6 @@ export function setup(ctx) {
     } catch (_) {}
   }
 
-  // 한글/영문 줄바꿈 처리 유틸리티
   function wrapCanvasText(context, text, maxWidth) {
     const paragraphs = (text || "").split("\n");
     const lines = [];
@@ -57,7 +56,6 @@ export function setup(ctx) {
     return lines;
   }
 
-  // 고해상도(2x) 발췌 카드 Canvas 렌더링
   function renderQuoteCanvas({ text, charName, sourceLabel, theme }) {
     const isDark = theme === "dark";
     const scale = 2;
@@ -101,7 +99,7 @@ export function setup(ctx) {
     c.closePath();
     c.fill();
 
-    // 2. 좌측 상단 보라색 포인트 바
+    // 2. 좌측 상단 포인트 바
     c.fillStyle = isDark ? "#8b5cf6" : "#374151";
     c.fillRect(0, 0, 8, Math.min(185, height * 0.42));
 
@@ -110,7 +108,7 @@ export function setup(ctx) {
     c.font = `900 84px Georgia, serif`;
     c.fillText("“", padX - 6, 114);
 
-    // 4. 본문 텍스트 렌더링
+    // 4. 본문 텍스트
     c.fillStyle = isDark ? "#f3f4f6" : "#1f2937";
     c.font = `500 ${fontSize}px -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Malgun Gothic", sans-serif`;
     c.textBaseline = "top";
@@ -156,18 +154,15 @@ export function setup(ctx) {
     return canvas;
   }
 
-  // 모달 안전 닫기 (뒤쪽 UI 클릭 관통 방지)
   function safeCloseModal(modal) {
     if (!modal || modal.dataset.closing === "1") return;
     modal.dataset.closing = "1";
     modal.style.opacity = "0";
-    // 모바일 touchend/click 이벤트가 뒤쪽 휴지통 버튼에 전달되지 않도록 120ms 유지 후 제거
     setTimeout(() => {
       modal.remove();
-    }, 120);
+    }, 150);
   }
 
-  // 발췌 카드 모달
   function openQuoteModal(selectedText, detectedCharName) {
     const existing = document.getElementById("spindle-quote-modal");
     if (existing) existing.remove();
@@ -176,6 +171,7 @@ export function setup(ctx) {
     let currentText = selectedText;
     let currentChar = detectedCharName;
     let currentSource = getSavedSource();
+    const openedAt = Date.now(); // 모달 열린 시각 기록 (즉시 닫힘 방지용)
 
     const modal = document.createElement("div");
     modal.id = "spindle-quote-modal";
@@ -196,7 +192,7 @@ export function setup(ctx) {
         "box-sizing: border-box !important",
         "pointer-events: auto !important",
         "overflow-y: auto !important",
-        "transition: opacity 0.1s ease !important"
+        "transition: opacity 0.12s ease !important"
       ].join(";")
     );
 
@@ -338,7 +334,6 @@ export function setup(ctx) {
       }, 1500);
     });
 
-    // click + touchend + pointerdown 모두 방어해 뒤쪽 휴지통 버튼 클릭 관통 원천 차단
     const blockEvent = (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -348,13 +343,19 @@ export function setup(ctx) {
     ["pointerdown", "touchstart", "touchend", "click"].forEach((evtName) => {
       closeBtn.addEventListener(evtName, (e) => {
         blockEvent(e);
+        if (Date.now() - openedAt < 350) return;
         if (evtName === "click" || evtName === "touchend") {
           safeCloseModal(modal);
         }
       });
     });
 
+    // 모달이 열린 직후(350ms 이내) 고스트 터치로 즉시 닫히는 현상 완벽 차단
     modal.addEventListener("click", (e) => {
+      if (Date.now() - openedAt < 350) {
+        blockEvent(e);
+        return;
+      }
       if (e.target === modal) {
         blockEvent(e);
         safeCloseModal(modal);
@@ -362,54 +363,71 @@ export function setup(ctx) {
     });
   }
 
-  // 채팅방 상단 헤더에서 '캐릭터 이름' 우선 추출 (페르소나 이름 제외)
+  // 루미버스 채팅방 상단 헤더에서 정확한 캐릭터 이름 추출 ('자료' 등 오탐지 제거)
   function detectCharacterNameFromRoom() {
     try {
-      // 1순위: 화면 최상단(top 80px 이내) 채팅방 헤더 영역의 캐릭터 이름
-      const topCandidates = Array.from(document.querySelectorAll("header *, nav *, div, span, h1, h2, h3")).filter((el) => {
+      // 1순위: 채팅방 상단바(y: 0~75px, x: 40px~화면중앙)에서 '모델명 줄(· Gemini 등)' 바로 위에 있는 제목 텍스트 찾기
+      const visibleTexts = Array.from(document.querySelectorAll("header *, nav *, div, span, h1, h2, h3, p")).filter((el) => {
         if (el.children.length > 0) return false;
+        const style = window.getComputedStyle(el);
+        if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity) === 0) {
+          return false;
+        }
         const rect = el.getBoundingClientRect();
-        if (rect.top < 0 || rect.top > 75 || rect.height === 0) return false;
-        const txt = (el.textContent || "").trim();
-        return txt.length >= 1 && txt.length <= 20;
+        return (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          rect.top >= 4 &&
+          rect.top <= 68 &&
+          rect.left >= 40 &&
+          rect.left <= window.innerWidth * 0.68
+        );
       });
 
-      for (const el of topCandidates) {
-        const txt = el.textContent.trim();
-        // 모델명(Gemini 등)이나 시스템 라벨 제외
-        if (/gemini|claude|gpt|openrouter|lumiverse|차유건|페르소나/i.test(txt)) continue;
-        // 상단 헤더에 있는 첫 번째 유효 이름 반환
-        if (rectIsTitleArea(el.getBoundingClientRect())) {
+      const blacklisted = /^(자료|메뉴|설정|채팅|목록|검색|프로필|추론|프리셋|연결|탐색기|weaver|loom|lumiverse|openrouter|gemini|claude|gpt)$/i;
+
+      for (const el of visibleTexts) {
+        const txt = (el.textContent || "").trim();
+        if (!txt || txt.length > 20 || blacklisted.test(txt)) continue;
+        // 상단 헤더에 "페르소나 · 모델명" 부제가 같이 있으면 그 윗줄이 캐릭터 이름
+        const parentText = (el.parentElement?.parentElement?.innerText || "").trim();
+        if (parentText.includes("·") || /gemini|claude|gpt|argon|flash|carbon/i.test(parentText)) {
           return txt;
         }
       }
 
-      // 2순위: 메시지 툴바(복사/수정/휴지통 바)와 같은 레벨에 있는 캐릭터 아바타 옆 이름
+      // 2순위: document.title에서 추출 (예: "이도하 - Lumiverse")
+      if (document.title) {
+        const titlePart = document.title.split(/[-|·]/)[0].trim();
+        if (titlePart && titlePart.length <= 20 && !blacklisted.test(titlePart)) {
+          return titlePart;
+        }
+      }
+
+      // 3순위: 화면에 보이는 메시지 툴바(복사/수정/휴지통 바) 바로 옆 AI 아바타 옆 이름
       const toolbars = Array.from(document.querySelectorAll("div")).filter((bar) => {
+        const r = bar.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return false;
         const btns = Array.from(bar.children).filter((c) => c.tagName === "BUTTON");
         return btns.length >= 5 && btns.length <= 10;
       });
-      if (toolbars.length > 0) {
-        const lastBar = toolbars[toolbars.length - 1];
-        const row = lastBar.parentElement;
-        if (row) {
-          const nameSpan = Array.from(row.querySelectorAll("span, div, p")).find((n) => {
-            if (n.children.length > 0) return false;
-            const t = (n.textContent || "").trim();
-            return t.length >= 1 && t.length <= 20 && !n.closest("button");
-          });
-          if (nameSpan) return nameSpan.textContent.trim();
-        }
+
+      for (const bar of toolbars) {
+        const row = bar.parentElement;
+        if (!row) continue;
+        // AI 아바타 이미지(img)가 있는 행인지 확인
+        if (!row.querySelector("img")) continue;
+        const nameEl = Array.from(row.querySelectorAll("span, div, p")).find((n) => {
+          if (n.children.length > 0 || n.closest("button")) return false;
+          const t = (n.textContent || "").trim();
+          return t.length >= 1 && t.length <= 20 && !blacklisted.test(t);
+        });
+        if (nameEl) return nameEl.textContent.trim();
       }
     } catch (_) {}
     return "";
   }
 
-  function rectIsTitleArea(rect) {
-    return rect.left >= 30 && rect.left <= window.innerWidth * 0.7 && rect.top >= 4 && rect.top <= 68;
-  }
-
-  // 드래그 선택 시 나타나는 플로팅 '발췌' 버튼
   let floatingBtn = null;
   let lastSelectedText = "";
   let lastCharName = "";
@@ -431,7 +449,7 @@ export function setup(ctx) {
     btn.type = "button";
     btn.textContent = "” 발췌";
 
-    const topPos = Math.max(12, rect.top - 44);
+    const topPos = Math.max(12, rect.top - 46);
     const leftPos = Math.min(
       window.innerWidth - 96,
       Math.max(12, rect.left + rect.width / 2 - 42)
@@ -459,9 +477,11 @@ export function setup(ctx) {
       ].join(";")
     );
 
-    btn.addEventListener("pointerdown", (e) => {
+    // click 이벤트로 열어 고스트 터치가 모달 배경으로 전달되는 현상 방지
+    btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
+      e.stopImmediatePropagation();
       const textToUse = lastSelectedText;
       const charToUse = lastCharName;
       hideFloatingButton();
