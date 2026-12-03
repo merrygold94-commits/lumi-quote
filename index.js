@@ -85,7 +85,7 @@ export function setup(ctx) {
     const c = canvas.getContext("2d");
     c.scale(scale, scale);
 
-    // 1. 카드 배경 (둥근 모서리)
+    // 1. 카드 배경
     const radius = 28;
     c.fillStyle = isDark ? "#181622" : "#e6e7eb";
     c.beginPath();
@@ -101,7 +101,7 @@ export function setup(ctx) {
     c.closePath();
     c.fill();
 
-    // 2. 좌측 상단 보라색 포인트 세로 바
+    // 2. 좌측 상단 보라색 포인트 바
     c.fillStyle = isDark ? "#8b5cf6" : "#374151";
     c.fillRect(0, 0, 8, Math.min(185, height * 0.42));
 
@@ -156,6 +156,17 @@ export function setup(ctx) {
     return canvas;
   }
 
+  // 모달 안전 닫기 (뒤쪽 UI 클릭 관통 방지)
+  function safeCloseModal(modal) {
+    if (!modal || modal.dataset.closing === "1") return;
+    modal.dataset.closing = "1";
+    modal.style.opacity = "0";
+    // 모바일 touchend/click 이벤트가 뒤쪽 휴지통 버튼에 전달되지 않도록 120ms 유지 후 제거
+    setTimeout(() => {
+      modal.remove();
+    }, 120);
+  }
+
   // 발췌 카드 모달
   function openQuoteModal(selectedText, detectedCharName) {
     const existing = document.getElementById("spindle-quote-modal");
@@ -184,12 +195,13 @@ export function setup(ctx) {
         "padding: 16px !important",
         "box-sizing: border-box !important",
         "pointer-events: auto !important",
-        "overflow-y: auto !important"
+        "overflow-y: auto !important",
+        "transition: opacity 0.1s ease !important"
       ].join(";")
     );
 
     modal.innerHTML = `
-      <div style="
+      <div id="sq-card-box" style="
         width: 100%; max-width: 400px; background: #1e1c26;
         border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 20px;
         padding: 18px; color: #f3f4f6;
@@ -209,7 +221,7 @@ export function setup(ctx) {
               border:1px solid #374151; background:#262433; color:#9ca3af;
             ">라이트</button>
             <button id="sq-close" type="button" style="
-              background:transparent; border:none; color:#9ca3af; font-size:20px; cursor:pointer; padding:0 4px; margin-left:4px;
+              background:transparent; border:none; color:#9ca3af; font-size:20px; cursor:pointer; padding:4px 8px; margin-left:2px;
             ">✕</button>
           </div>
         </div>
@@ -258,6 +270,7 @@ export function setup(ctx) {
     const darkBtn = modal.querySelector("#sq-theme-dark");
     const lightBtn = modal.querySelector("#sq-theme-light");
     const downloadBtn = modal.querySelector("#sq-download-btn");
+    const closeBtn = modal.querySelector("#sq-close");
 
     textInput.value = selectedText;
     let latestCanvas = null;
@@ -291,21 +304,21 @@ export function setup(ctx) {
     sourceInput.addEventListener("input", updatePreview);
     charInput.addEventListener("input", updatePreview);
 
-    darkBtn.addEventListener("pointerdown", (e) => {
+    darkBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       currentTheme = "dark";
       setSavedTheme("dark");
       updatePreview();
     });
 
-    lightBtn.addEventListener("pointerdown", (e) => {
+    lightBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       currentTheme = "light";
       setSavedTheme("light");
       updatePreview();
     });
 
-    downloadBtn.addEventListener("pointerdown", (e) => {
+    downloadBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (!latestCanvas) return;
 
@@ -325,44 +338,78 @@ export function setup(ctx) {
       }, 1500);
     });
 
-    const close = () => modal.remove();
-    modal.querySelector("#sq-close").addEventListener("pointerdown", (e) => {
+    // click + touchend + pointerdown 모두 방어해 뒤쪽 휴지통 버튼 클릭 관통 원천 차단
+    const blockEvent = (e) => {
+      e.preventDefault();
       e.stopPropagation();
-      close();
+      e.stopImmediatePropagation();
+    };
+
+    ["pointerdown", "touchstart", "touchend", "click"].forEach((evtName) => {
+      closeBtn.addEventListener(evtName, (e) => {
+        blockEvent(e);
+        if (evtName === "click" || evtName === "touchend") {
+          safeCloseModal(modal);
+        }
+      });
     });
-    modal.addEventListener("pointerdown", (e) => {
-      if (e.target === modal) close();
+
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) {
+        blockEvent(e);
+        safeCloseModal(modal);
+      }
     });
   }
 
-  // 드래그된 위치의 메시지에서 캐릭터 이름 추론
-  function detectCharacterNameFromSelection(selection) {
+  // 채팅방 상단 헤더에서 '캐릭터 이름' 우선 추출 (페르소나 이름 제외)
+  function detectCharacterNameFromRoom() {
     try {
-      const anchorNode = selection.anchorNode;
-      const el = anchorNode?.nodeType === 3 ? anchorNode.parentElement : anchorNode;
-      const msgContainer = el?.closest("[class*='message' i], [data-message-id], article, li");
+      // 1순위: 화면 최상단(top 80px 이내) 채팅방 헤더 영역의 캐릭터 이름
+      const topCandidates = Array.from(document.querySelectorAll("header *, nav *, div, span, h1, h2, h3")).filter((el) => {
+        if (el.children.length > 0) return false;
+        const rect = el.getBoundingClientRect();
+        if (rect.top < 0 || rect.top > 75 || rect.height === 0) return false;
+        const txt = (el.textContent || "").trim();
+        return txt.length >= 1 && txt.length <= 20;
+      });
 
-      if (msgContainer) {
-        const clone = msgContainer.cloneNode(true);
-        clone.querySelectorAll("button, nav, details, pre").forEach((n) => n.remove());
-        const firstLine = (clone.innerText || "")
-          .split("\n")
-          .map((l) => l.trim())
-          .filter(Boolean)[0];
-        if (firstLine && firstLine.length <= 15) {
-          return firstLine;
+      for (const el of topCandidates) {
+        const txt = el.textContent.trim();
+        // 모델명(Gemini 등)이나 시스템 라벨 제외
+        if (/gemini|claude|gpt|openrouter|lumiverse|차유건|페르소나/i.test(txt)) continue;
+        // 상단 헤더에 있는 첫 번째 유효 이름 반환
+        if (rectIsTitleArea(el.getBoundingClientRect())) {
+          return txt;
         }
       }
 
-      const headerTitle = document.querySelector("header h1, header h2, [class*='header' i] [class*='name' i]");
-      if (headerTitle) {
-        return headerTitle.textContent.trim().split("\n")[0].trim();
+      // 2순위: 메시지 툴바(복사/수정/휴지통 바)와 같은 레벨에 있는 캐릭터 아바타 옆 이름
+      const toolbars = Array.from(document.querySelectorAll("div")).filter((bar) => {
+        const btns = Array.from(bar.children).filter((c) => c.tagName === "BUTTON");
+        return btns.length >= 5 && btns.length <= 10;
+      });
+      if (toolbars.length > 0) {
+        const lastBar = toolbars[toolbars.length - 1];
+        const row = lastBar.parentElement;
+        if (row) {
+          const nameSpan = Array.from(row.querySelectorAll("span, div, p")).find((n) => {
+            if (n.children.length > 0) return false;
+            const t = (n.textContent || "").trim();
+            return t.length >= 1 && t.length <= 20 && !n.closest("button");
+          });
+          if (nameSpan) return nameSpan.textContent.trim();
+        }
       }
     } catch (_) {}
     return "";
   }
 
-  // 드래그 선택 시 나타나는 플로팅 '발췌' 버튼 생성
+  function rectIsTitleArea(rect) {
+    return rect.left >= 30 && rect.left <= window.innerWidth * 0.7 && rect.top >= 4 && rect.top <= 68;
+  }
+
+  // 드래그 선택 시 나타나는 플로팅 '발췌' 버튼
   let floatingBtn = null;
   let lastSelectedText = "";
   let lastCharName = "";
@@ -432,7 +479,6 @@ export function setup(ctx) {
   function handleSelectionChange() {
     clearTimeout(selTimer);
     selTimer = setTimeout(() => {
-      // 모달이 이미 열려 있으면 무시
       if (document.getElementById("spindle-quote-modal")) {
         hideFloatingButton();
         return;
@@ -457,7 +503,7 @@ export function setup(ctx) {
         return;
       }
 
-      const charName = detectCharacterNameFromSelection(sel);
+      const charName = detectCharacterNameFromRoom();
       showFloatingButton(rect, text, charName);
     }, 220);
   }
